@@ -25,12 +25,17 @@ from .services.futu_realtime import FutuError, WATCH_SYMBOLS, futu_realtime
 
 ROOT = Path(__file__).resolve().parents[2]
 DIST = ROOT / "dist"
-ALLOWED_ORIGINS = {f"http://127.0.0.1:{PORT}", "http://127.0.0.1:5173"}
+ALLOWED_ORIGINS = {
+    f"http://127.0.0.1:{PORT}",
+    "http://127.0.0.1:5173",
+    f"http://localhost:{PORT}",
+    "http://localhost:5173",
+}
 
 
 class WatchBody(BaseModel):
     instrument_id: str
-    note: str = Field(default="", max_length=300)
+    note: str | None = Field(default=None, max_length=300)
 
 
 class RefreshBody(BaseModel):
@@ -103,7 +108,7 @@ def realtime_status() -> dict:
     status["latest_snapshot_minute"] = latest["snapshot_minute"] if latest else None
     status["stored_snapshot_count"] = count
     status["data_mode"] = (
-        "REALTIME" if status.get("connected")
+        "QUOTE_PUSH_CONNECTED" if status.get("connected")
         else "AUTHORIZED_DISCONNECTED" if status.get("authorized")
         else "WAITING_FOR_AUTHORIZATION"
     )
@@ -115,7 +120,7 @@ def realtime_status() -> dict:
 def realtime_quotes() -> dict:
     items = futu_realtime.quotes()
     status = futu_realtime.public_status()
-    mode = "REALTIME" if status.get("connected") else "AUTHORIZED_DISCONNECTED" if status.get("authorized") else "WAITING_FOR_AUTHORIZATION"
+    mode = "QUOTE_PUSH_CONNECTED" if status.get("connected") else "AUTHORIZED_DISCONNECTED" if status.get("authorized") else "WAITING_FOR_AUTHORIZATION"
     return {"items": items, "count": len(items), "source": "Futu OpenAPI", "data_mode": mode, "connected": status.get("connected", False)}
 
 
@@ -159,7 +164,7 @@ async def realtime_oauth_start() -> RedirectResponse:
 async def realtime_oauth_callback(code: str | None = None, state: str | None = None, error: str | None = None):
     if error or not code or not state:
         return HTMLResponse(
-            "<!doctype html><meta charset='utf-8'><title>授权未完成</title><h2>授权未完成</h2><p>请返回工作台重新发起行情授权。</p><a href='/'>返回工作台</a><script>history.replaceState(null,'','/api/realtime/oauth/result')</script>",
+            "<!doctype html><meta charset='utf-8'><title>授权未完成</title><h2>授权未完成</h2><p>请返回工作台重新发起行情授权。</p><a href='/#realtime'>返回实时行情</a><script>history.replaceState(null,'','/#realtime')</script>",
             status_code=400,
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
@@ -167,18 +172,18 @@ async def realtime_oauth_callback(code: str | None = None, state: str | None = N
         await futu_realtime.complete_authorization(code, state)
     except FutuError:
         return HTMLResponse(
-            "<!doctype html><meta charset='utf-8'><title>授权未完成</title><h2>授权未完成</h2><p>校验或令牌交换失败；请返回工作台重新发起。</p><a href='/'>返回工作台</a><script>history.replaceState(null,'','/api/realtime/oauth/result')</script>",
+            "<!doctype html><meta charset='utf-8'><title>授权未完成</title><h2>授权未完成</h2><p>校验或令牌交换失败；请返回工作台重新发起。</p><a href='/#realtime'>返回实时行情</a><script>history.replaceState(null,'','/#realtime')</script>",
             status_code=400,
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
     except Exception:
         return HTMLResponse(
-            "<!doctype html><meta charset='utf-8'><title>授权已通过</title><h2>授权已通过，仍需确认本机安全存储</h2><p>令牌没有写入网页或日志。请检查 macOS 钥匙串提示，然后返回工作台查看连接状态。</p><a href='/'>返回工作台</a><script>history.replaceState(null,'','/api/realtime/oauth/result')</script>",
+            "<!doctype html><meta charset='utf-8'><title>授权已通过</title><h2>授权已通过，仍需确认本机安全存储</h2><p>令牌没有写入网页或日志。请检查 macOS 钥匙串提示，然后返回工作台查看连接状态。</p><a href='/#realtime'>返回实时行情</a><script>history.replaceState(null,'','/#realtime')</script>",
             status_code=500,
             headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
         )
     return HTMLResponse(
-        "<!doctype html><meta charset='utf-8'><title>行情授权完成</title><h2>只读行情授权已完成</h2><p>工作台正在验证行情权限并连接推送。</p><a href='/'>返回工作台</a><script>history.replaceState(null,'','/api/realtime/oauth/result')</script>",
+        "<!doctype html><meta charset='utf-8'><title>行情授权完成</title><h2>只读行情授权已完成</h2><p>工作台正在验证行情权限并连接推送。</p><a href='/#realtime'>返回实时行情</a><script>history.replaceState(null,'','/#realtime')</script>",
         headers={"Cache-Control": "no-store", "Referrer-Policy": "no-referrer"},
     )
 
@@ -259,9 +264,18 @@ def opportunities(
         items = [item for item in items if item["signal"] == signal]
     if sort == "signal":
         rank = {"突破观察": 0, "退出观察": 1, None: 2}
-        items.sort(key=lambda item: (rank.get(item["signal"], 3), item["change_pct"] or 0), reverse=(order == "asc"))
+        items.sort(
+            key=lambda item: (
+                rank.get(item["signal"], 3),
+                item["change_pct"] is None,
+                -(item["change_pct"] or 0) if order == "desc" else (item["change_pct"] or 0),
+            )
+        )
     else:
-        items.sort(key=lambda item: (item[sort] is None, item[sort] or 0), reverse=(order == "desc"))
+        non_nulls = [item for item in items if item[sort] is not None]
+        nulls = [item for item in items if item[sort] is None]
+        non_nulls.sort(key=lambda item: item[sort], reverse=(order == "desc"))
+        items = non_nulls + nulls
     meta_item = items[0] if items else None
     return {"items": items, "count": len(items), "snapshot_id": snapshot_id, **_metadata(meta_item)}
 
@@ -311,8 +325,8 @@ def instrument_chart(
         frame = add_indicators(bars).tail(limit).copy()
         cutoff = str(frame.iloc[-1]["trading_date"])
         signals = db.execute(
-            "SELECT decision_date, confirmed_at, signal_type, reason, rule_version, data_revision, simulated_status, threshold_json FROM signals WHERE instrument_id=? AND decision_date<=? ORDER BY decision_date",
-            (instrument_id, cutoff),
+            "SELECT decision_date, confirmed_at, signal_type, reason, rule_version, data_revision, simulated_status, threshold_json FROM signals WHERE instrument_id=? AND decision_date<=? AND rule_version=? AND data_revision=? ORDER BY decision_date",
+            (instrument_id, cutoff, RULE_VERSION, DATA_REVISION),
         ).fetchall()
     bars_out = []
     for _, row in frame.iterrows():
@@ -351,7 +365,8 @@ def watchlist(market: str | None = None) -> dict:
     query += " ORDER BY i.market, i.display_symbol"
     with connect() as db:
         rows = db.execute(query, params).fetchall()
-    return {"items": [dict(row) for row in rows], "count": len(rows), **_metadata(rows[0] if rows else None)}
+    items = [dict(row) for row in rows]
+    return {"items": items, "count": len(items), **_metadata(items[0] if items else None)}
 
 
 @app.post("/api/watchlist", status_code=201)
@@ -360,8 +375,16 @@ def add_watch(body: WatchBody) -> dict:
         instrument = db.execute("SELECT instrument_id FROM instruments WHERE instrument_id=?", (body.instrument_id,)).fetchone()
         if not instrument:
             raise HTTPException(404, "请先从本工作台的证券目录选择标的。")
-        db.execute("INSERT INTO watches(instrument_id, note, added_at) VALUES (?, ?, ?) ON CONFLICT(instrument_id) DO UPDATE SET note=excluded.note",
-                   (body.instrument_id, body.note.strip(), utc_now()))
+        if body.note is None:
+            db.execute(
+                "INSERT INTO watches(instrument_id, note, added_at) VALUES (?, '', ?) ON CONFLICT(instrument_id) DO UPDATE SET note = watches.note, added_at = watches.added_at",
+                (body.instrument_id, utc_now()),
+            )
+        else:
+            db.execute(
+                "INSERT INTO watches(instrument_id, note, added_at) VALUES (?, ?, ?) ON CONFLICT(instrument_id) DO UPDATE SET note = excluded.note, added_at = watches.added_at",
+                (body.instrument_id, body.note.strip(), utc_now()),
+            )
     return {"ok": True, "instrument_id": body.instrument_id}
 
 
@@ -404,7 +427,13 @@ def create_simulation(body: SimulationBody) -> dict:
         instrument = db.execute("SELECT * FROM instruments WHERE instrument_id=?", (body.instrument_id,)).fetchone()
     if not instrument:
         raise HTTPException(404, "找不到该证券。")
-    end_date = body.end_date or date.fromisoformat(market_status(instrument["market"])["latest_data_date"])
+    if body.end_date is not None:
+        end_date = body.end_date
+    else:
+        latest_data_date = market_status(instrument["market"])["latest_data_date"]
+        if not latest_data_date:
+            raise HTTPException(422, "该市场暂无可用日线数据。")
+        end_date = date.fromisoformat(latest_data_date)
     if body.start_date >= end_date:
         raise HTTPException(400, "回放开始日必须早于结束日。")
     try:

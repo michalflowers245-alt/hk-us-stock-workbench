@@ -9,7 +9,7 @@ test('概览、机会池、个股、自选与回放主流程可操作', async ({
   await page.request.delete('http://127.0.0.1:8740/api/watchlist/DEMO-HK-001');
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /市场全景/ })).toBeVisible();
-  await expect(page.getByText('合成演示模式')).toBeVisible();
+  await expect(page.getByText('研究数据：合成演示')).toBeVisible();
   await expect(page.getByText('DEMO', { exact: true }).first()).toBeVisible();
   await page.getByRole('button', { name: '切换浅色主题' }).click();
   await expect(page.locator('html')).toHaveAttribute('data-theme', 'light');

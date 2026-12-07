@@ -134,3 +134,84 @@ def test_trading_calendar_has_holidays_early_close_and_local_times(client):
     hk = client.get("/api/trading-calendar", params={"market": "HK", "start": "2026-12-24", "end": "2026-12-24"}).json()
     assert hk["sessions"][0]["close_local"] == "12:00"
     assert hk["sessions"][0]["is_half_day"] is True
+
+
+def test_watchlist_omitted_note_preserves_existing_note_and_metadata(client):
+    instrument_id = "DEMO-HK-002"
+    try:
+        assert client.post("/api/watchlist", json={"instrument_id": instrument_id, "note": "保留备注"}).status_code == 201
+        assert client.post("/api/watchlist", json={"instrument_id": instrument_id}).status_code == 201
+        assert client.post("/api/watchlist", json={"instrument_id": instrument_id, "note": None}).status_code == 201
+
+        payload = client.get("/api/watchlist", params={"market": "HK"}).json()
+        assert payload["as_of_date"] is not None
+        match = next(item for item in payload["items"] if item["instrument_id"] == instrument_id)
+        assert match["note"] == "保留备注"
+
+        assert client.post("/api/watchlist", json={"instrument_id": instrument_id, "note": "新备注"}).status_code == 201
+        updated = client.get("/api/watchlist", params={"market": "HK"}).json()["items"]
+        assert next(item for item in updated if item["instrument_id"] == instrument_id)["note"] == "新备注"
+    finally:
+        client.delete(f"/api/watchlist/{instrument_id}")
+
+
+def test_opportunities_sorting_signal_and_nulls_last(client, db_path):
+    import sqlite3
+    snapshot_id = "test-sort-snapshot"
+    connection = sqlite3.connect(db_path)
+    try:
+        connection.execute(
+            "INSERT INTO snapshots(snapshot_id, market, trading_date, created_at, status, rule_version, data_revision, input_fingerprint, data_mode, source, warnings_json, coverage_total, coverage_success, coverage_failed) "
+            "VALUES (?, 'HK', '2026-11-20', '2026-11-20T09:00:00Z', 'success', 'trend-breakout-v1', 'demo-fixed-v1', 'test-sort-fp', 'DEMO', 'test', '[]', 5, 5, 0)",
+            (snapshot_id,),
+        )
+        rows = [
+            ("DEMO-HK-001", 10.0, 100.0, "突破观察", 1.5),
+            ("DEMO-HK-002", 11.0, 200.0, "突破观察", 4.2),
+            ("DEMO-HK-003", 12.0, None, "退出观察", -2.5),
+            ("DEMO-HK-004", None, 50.0, None, None),
+            ("DEMO-HK-005", 9.0, 150.0, None, 2.0),
+        ]
+        for iid, close, turnover20, sig, chg in rows:
+            connection.execute(
+                "INSERT INTO snapshot_items(snapshot_id, instrument_id, close, ma21, ma55, high20, low10, average_turnover20, turnover_type, signal, reason, change_pct) "
+                "VALUES (?, ?, ?, 10.0, 9.0, 10.0, 8.0, ?, 'synthetic_estimate', ?, 'test', ?)",
+                (snapshot_id, iid, close, turnover20, sig, chg),
+            )
+        connection.commit()
+
+        desc_sig = client.get("/api/opportunities", params={"market": "HK", "snapshot_id": snapshot_id, "sort": "signal", "order": "desc"}).json()["items"]
+        assert [item["instrument_id"] for item in desc_sig] == ["DEMO-HK-002", "DEMO-HK-001", "DEMO-HK-003", "DEMO-HK-005", "DEMO-HK-004"]
+
+        asc_sig = client.get("/api/opportunities", params={"market": "HK", "snapshot_id": snapshot_id, "sort": "signal", "order": "asc"}).json()["items"]
+        assert [item["instrument_id"] for item in asc_sig] == ["DEMO-HK-001", "DEMO-HK-002", "DEMO-HK-003", "DEMO-HK-005", "DEMO-HK-004"]
+
+        for order in ("desc", "asc"):
+            by_chg = client.get("/api/opportunities", params={"market": "HK", "snapshot_id": snapshot_id, "sort": "change_pct", "order": order}).json()["items"]
+            assert by_chg[-1]["instrument_id"] == "DEMO-HK-004"
+            assert by_chg[-1]["change_pct"] is None
+            by_turn = client.get("/api/opportunities", params={"market": "HK", "snapshot_id": snapshot_id, "sort": "average_turnover20", "order": order}).json()["items"]
+            assert by_turn[-1]["instrument_id"] == "DEMO-HK-003"
+            assert by_turn[-1]["average_turnover20"] is None
+    finally:
+        connection.execute("DELETE FROM snapshots WHERE snapshot_id=?", (snapshot_id,))
+        connection.commit()
+        connection.close()
+
+
+def test_localhost_origin_allowed_and_oauth_callback_links_realtime(client):
+    try:
+        write_resp = client.post(
+            "/api/watchlist",
+            json={"instrument_id": "DEMO-HK-003"},
+            headers={"Origin": "http://localhost:8740"},
+        )
+        assert write_resp.status_code == 201
+    finally:
+        client.delete("/api/watchlist/DEMO-HK-003")
+
+    cb = client.get("/api/realtime/oauth/callback", params={"error": "access_denied"})
+    assert cb.status_code == 400
+    assert "/#realtime" in cb.text
+    assert "返回实时行情" in cb.text
+    assert "/api/realtime/oauth/result" not in cb.text

@@ -89,4 +89,13 @@ pytest 覆盖指标/信号边界、下一日成交与待执行、未来数据不
 
 Windows 首次运行浏览器验收前，执行 `npx playwright install chromium`。
 
+## 状态、反馈与维护
+
+- **项目状态：** 本机单用户研究工作台；港美日终研究与历史回放使用合成 DEMO 数据。Futu 只读连接器已集成，但真实账户授权、每个代码的行情权限和实时接收尚未在本次变更中验收。不要把 DEMO 图表或策略回放当作真实行情或投资表现。
+- **隐私：** 本机行情历史和数据库不会随源码发布。报告问题时不要附 `.env`、OAuth 客户端文件、钥匙串内容、数据库或个人财务信息。
+- **反馈：** 在 [GitHub Issues](https://github.com/michalflowers245-alt/hk-us-stock-workbench/issues) 提交可复现步骤、应用版本、数据模式及脱敏后的错误信息。
+- **贡献：** 开始前请读 [`CONTRIBUTING.md`](CONTRIBUTING.md)，并确认修改不混合 DEMO 与真实报价、不包含凭据或用户数据。
+- **维护记录：** 本次差异与验证见 [`CHANGELOG.md`](CHANGELOG.md)；行情权限和数据来源边界见 [`docs/data-sources.md`](docs/data-sources.md)。
+- **设计参考：** 同类图表与回测项目及本项目采用的具体借鉴点见 [`DESIGN_REFERENCES.md`](DESIGN_REFERENCES.md)。
+
 项目源码适用 MIT；第三方库按各自许可使用。数据供应商条款和 Lightweight Charts 署名范围见 [`LICENSE-SCOPE.md`](LICENSE-SCOPE.md)。

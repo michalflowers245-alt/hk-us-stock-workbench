@@ -2,7 +2,7 @@ from __future__ import annotations
 
 import asyncio
 import base64
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import hashlib
 import json
 import os
@@ -18,7 +18,7 @@ import httpx
 import keyring
 from websockets.asyncio.client import connect
 
-from ..config import DATA_DIR, MARKETS
+from ..config import DATA_DIR, MARKETS, PORT
 from ..database import connect as connect_db
 
 
@@ -169,7 +169,7 @@ class FutuRealtime:
 
     async def begin_authorization(self) -> str:
         client = _read_json(CLIENT_FILE)
-        redirect_uri = "http://127.0.0.1:8740/api/realtime/oauth/callback"
+        redirect_uri = f"http://127.0.0.1:{PORT}/api/realtime/oauth/callback"
         if not client or not client.get("client_id") or client.get("redirect_uri") != redirect_uri:
             payload = {
                 "redirect_uris": [redirect_uri],
@@ -276,18 +276,37 @@ class FutuRealtime:
                     "client_id": tokens["client_id"],
                 },
             )
+        if response.status_code in (400, 401):
+            self._clear_tokens()
+            self._status.update(
+                state="reauthorization_required", connected=False, authorized=False,
+                last_error="富途授权令牌需要重新授权。", updated_at=_iso_now(),
+            )
+            raise FutuPermissionError("富途授权令牌需要重新授权。")
         if response.status_code >= 400:
             self._status.update(
                 state="reauthorization_required", connected=False, last_error="富途授权令牌需要重新授权。",
                 updated_at=_iso_now(),
             )
             raise FutuPermissionError("富途授权令牌需要重新授权。")
-        body = response.json()
+        try:
+            body = response.json()
+        except ValueError as exc:
+            raise FutuError("富途刷新令牌响应无法解析。") from exc
+        access_token = body.get("access_token")
+        if not isinstance(access_token, str) or not access_token.strip():
+            raise FutuError("富途刷新令牌响应缺少有效的 access_token。")
         updated = dict(tokens)
-        updated["access_token"] = body.get("access_token")
-        updated["expires_at"] = time.time() + int(body.get("expires_in", 7200))
-        updated["scope"] = str(body.get("scope", tokens.get("scope", "")))
-        if updated.get("scope") != "quote:read":
+        updated["access_token"] = access_token
+        if body.get("refresh_token"):
+            updated["refresh_token"] = body["refresh_token"]
+        if body.get("refresh_expires_at") is not None:
+            updated["refresh_expires_at"] = body["refresh_expires_at"]
+        updated["expires_at"] = time.time() + int(body.get("expires_in") or 7200)
+        raw_scope = body.get("scope")
+        scope = str(raw_scope).strip() if raw_scope is not None and str(raw_scope).strip() else str(tokens.get("scope") or "")
+        updated["scope"] = scope
+        if set(scope.split()) != {"quote:read"}:
             raise FutuPermissionError("刷新后的授权范围与 quote:read 不符。")
         self._save_tokens(updated)
         return updated
@@ -375,9 +394,26 @@ class FutuRealtime:
         return True
 
     def _minute_snapshot(self) -> None:
-        minute = _utc_now().replace(second=0, microsecond=0).isoformat()
+        hk_tz = ZoneInfo("Asia/Hong_Kong")
+        now = _utc_now()
+        minute = now.replace(second=0, microsecond=0).isoformat()
+        current_hk_date = now.astimezone(hk_tz).date()
+
+        def is_current_hk_quote(row: Any) -> bool:
+            try:
+                quote_dt = datetime.fromtimestamp(int(row["quote_time_ms"]) / 1000, tz=timezone.utc).astimezone(hk_tz)
+                received_dt = datetime.fromisoformat(str(row["received_at"]))
+                if received_dt.tzinfo is None:
+                    received_dt = received_dt.replace(tzinfo=timezone.utc)
+                received_dt = received_dt.astimezone(hk_tz)
+            except (TypeError, ValueError, OSError):
+                return False
+            return quote_dt.date() == current_hk_date and received_dt.date() == current_hk_date
+
         with connect_db() as db:
-            rows = db.execute("SELECT * FROM realtime_quotes").fetchall()
+            rows = [row for row in db.execute("SELECT * FROM realtime_quotes").fetchall() if is_current_hk_quote(row)]
+            if not rows:
+                return
             db.executemany(
                 "INSERT INTO realtime_snapshots(symbol,snapshot_minute,name,market,currency,last_price,prev_close_price,open_price,high_price,low_price,volume,turnover,quote_time_ms,received_at,source,session) "
                 "VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(symbol,snapshot_minute) DO UPDATE SET "
@@ -388,7 +424,7 @@ class FutuRealtime:
                 [
                     (row["symbol"], minute, row["name"], row["market"], row["currency"], row["last_price"],
                      row["prev_close_price"], row["open_price"], row["high_price"], row["low_price"], row["volume"],
-                     row["turnover"], row["quote_time_ms"], _iso_now(), row["source"], row["session"])
+                     row["turnover"], row["quote_time_ms"], row["received_at"], row["source"], row["session"])
                     for row in rows
                 ],
             )

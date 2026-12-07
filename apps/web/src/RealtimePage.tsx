@@ -141,7 +141,7 @@ export default function RealtimePage() {
           return <tr key={item.symbol}>
             <td><span className={`realtime-symbol-tag ${item.symbol.startsWith('HK.8') ? 'index' : ''}`}>{item.symbol.startsWith('HK.8') ? '指数' : '港股'}</span><span className="realtime-symbol-name"><b>{item.name}</b><small>{item.symbol}</small></span></td>
             <td className="number-cell realtime-price-cell">{quote ? price(quote.last_price, quote.symbol) : '—'}</td>
-            <td className={`number-cell ${change == null ? '' : change >= 0 ? 'tone-up' : 'tone-down'}`}>{change == null ? '—' : <><span className="change-arrow">{change >= 0 ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}</span>{change > 0 ? '+' : ''}{change.toFixed(2)}%</>}</td>
+            <td className={`number-cell ${change == null ? '' : change > 0 ? 'tone-up' : change < 0 ? 'tone-down' : 'tone-flat'}`}>{change == null ? '—' : <>{change !== 0 && <span className="change-arrow">{change > 0 ? <ArrowUpRight size={13} /> : <ArrowDownRight size={13} />}</span>}{change > 0 ? '+' : ''}{change.toFixed(2)}%</>}</td>
             <td className="number-cell">{quote ? price(quote.open_price, quote.symbol) : '—'}</td>
             <td className="number-cell">{quote ? `${price(quote.low_price, quote.symbol)} – ${price(quote.high_price, quote.symbol)}` : '—'}</td>
             <td><span className="realtime-time">{time(quote?.quote_at)}</span>{quote && <small className="realtime-age">{quote.quote_age_seconds < 60 ? `${Math.round(quote.quote_age_seconds)} 秒前` : `${Math.floor(quote.quote_age_seconds / 60)} 分钟前`}</small>}</td>

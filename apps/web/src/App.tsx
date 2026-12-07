@@ -61,8 +61,19 @@ function compactMoney(value?: number | null, currency = 'HKD') {
 
 function latestDailyText(status?: MarketStatus) {
   if (!status) return '读取中';
-  if (!status.is_current) return '数据日期落后';
+  if (!status.is_current) return status.data_mode === 'DEMO' ? '演示固定快照' : '数据日期落后';
   return '最新完整交易日';
+}
+
+function oneYearBefore(isoDate?: string | null) {
+  const base = isoDate ? new Date(`${isoDate}T00:00:00Z`) : new Date();
+  if (Number.isNaN(base.getTime())) {
+    const fallback = new Date();
+    fallback.setUTCFullYear(fallback.getUTCFullYear() - 1);
+    return fallback.toISOString().slice(0, 10);
+  }
+  base.setUTCFullYear(base.getUTCFullYear() - 1);
+  return base.toISOString().slice(0, 10);
 }
 
 function signClass(value?: number | null, redUp = true) {
@@ -102,7 +113,7 @@ function EquitySparkline({ points }: { points: SimulationResult['equity_curve'] 
 }
 
 export default function App() {
-  const [page, setPage] = useState<Page>('overview');
+  const [page, setPage] = useState<Page>(() => (window.location.hash === '#realtime' ? 'realtime' : 'overview'));
   const [market, setMarket] = useState<Market>('HK');
   const [overview, setOverview] = useState<any>(null);
   const [allInstruments, setAllInstruments] = useState<Instrument[]>([]);
@@ -137,6 +148,14 @@ export default function App() {
   useEffect(() => {
     const timer = window.setInterval(() => setMinute(new Date()), 60_000);
     return () => window.clearInterval(timer);
+  }, []);
+
+  useEffect(() => {
+    const onHashChange = () => {
+      if (window.location.hash === '#realtime') setPage('realtime');
+    };
+    window.addEventListener('hashchange', onHashChange);
+    return () => window.removeEventListener('hashchange', onHashChange);
   }, []);
 
   useEffect(() => {
@@ -178,6 +197,11 @@ export default function App() {
     }
   };
 
+  const activeSignalCount = useMemo(
+    () => (overview?.opportunities || []).filter((item: Opportunity) => item.signal != null).length,
+    [overview],
+  );
+
   const openInstrument = (id: string) => {
     setSelectedId(id);
     const instrument = allInstruments.find((item) => item.instrument_id === id);
@@ -196,6 +220,10 @@ export default function App() {
   };
 
   const activeInstrument = allInstruments.find((item) => item.instrument_id === selectedId);
+  const marketStatusByCode = useMemo(
+    () => Object.fromEntries(((overview?.markets || []) as MarketStatus[]).map((item) => [item.market, item])) as Partial<Record<Market, MarketStatus>>,
+    [overview],
+  );
 
   return <div className="app-shell">
     <aside className="sidebar">
@@ -210,7 +238,7 @@ export default function App() {
           {group.items.map((item) => {
             const Icon = item.icon;
             return <button key={item.id} className={`nav-item ${page === item.id ? 'is-active' : ''}`} onClick={() => selectPage(item.id)} aria-current={page === item.id ? 'page' : undefined}>
-              <Icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.id === 'opportunities' && overview?.opportunities?.length > 0 && <i className="nav-count">{overview.opportunities.length}</i>}
+              <Icon size={17} strokeWidth={1.8} /><span>{item.label}</span>{item.id === 'opportunities' && activeSignalCount > 0 && <i className="nav-count">{activeSignalCount}</i>}
             </button>;
           })}
         </div>)}
@@ -256,9 +284,9 @@ export default function App() {
         {loading ? <div className="page-loading"><div className="loading-orbit" /><span>正在读取本机演示数据…</span></div> : <>
           {page === 'overview' && <OverviewPage overview={overview} market={market} setMarket={setMarket} redUp={themeRedUp} theme={theme} onOpenInstrument={openInstrument} onRefresh={refresh} onGoOpportunities={() => setPage('opportunities')} />}
           {page === 'opportunities' && <OpportunitiesPage market={market} setMarket={setMarket} redUp={themeRedUp} onOpenInstrument={openInstrument} />}
-          {page === 'instrument' && activeInstrument && <InstrumentPage instrument={activeInstrument} redUp={themeRedUp} theme={theme} onWatch={() => api.addWatch(activeInstrument.instrument_id).then(() => setNotice('已加入自选')).catch((reason) => setError((reason as Error).message))} allInstruments={allInstruments} onSelect={setSelectedId} onBack={() => setPage('opportunities')} />}
+          {page === 'instrument' && activeInstrument && <InstrumentPage instrument={activeInstrument} marketLatestDate={marketStatusByCode[activeInstrument.market]?.latest_data_date} redUp={themeRedUp} theme={theme} onWatch={() => api.addWatch(activeInstrument.instrument_id).then(() => setNotice('已加入自选')).catch((reason) => setError((reason as Error).message))} allInstruments={allInstruments} onSelect={setSelectedId} onBack={() => setPage('opportunities')} />}
           {page === 'watchlist' && <WatchlistPage market={market} setMarket={setMarket} redUp={themeRedUp} instruments={allInstruments} onOpenInstrument={openInstrument} onNotice={setNotice} />}
-          {page === 'replay' && <ReplayPage market={market} instruments={allInstruments} onOpenInstrument={openInstrument} />}
+          {page === 'replay' && <ReplayPage market={market} markets={(overview?.markets || []) as MarketStatus[]} redUp={themeRedUp} instruments={allInstruments} onOpenInstrument={openInstrument} />}
           {page === 'realtime' && <RealtimePage />}
         </>}
       </main>
@@ -278,7 +306,7 @@ function OverviewPage({ overview, market, setMarket, redUp, theme, onOpenInstrum
   const [chart, setChart] = useState<ChartData | null>(null);
   const [opportunities, setOpportunities] = useState<Opportunity[]>([]);
   useEffect(() => {
-    api.opportunities(market).then((response) => setOpportunities(response.items.slice(0, 5))).catch(() => setOpportunities([]));
+    api.opportunities(market).then((response) => setOpportunities(response.items.filter((item) => item.signal != null).slice(0, 5))).catch(() => setOpportunities([]));
     const firstId = featured?.instrument_id || (market === 'HK' ? 'DEMO-HK-001' : 'DEMO-US-001');
     api.chart(firstId).then(setChart).catch(() => setChart(null));
   }, [market, featured?.instrument_id]);
@@ -359,41 +387,55 @@ function OpportunitiesPage({ market, setMarket, redUp, onOpenInstrument }: { mar
         {!loading && items.length === 0 && <tr><td colSpan={7}><EmptyState icon={Search} title="没有匹配的标的" detail="调整筛选条件，或查看另一个市场。" /></td></tr>}
         {loading && <tr><td colSpan={7} className="table-loading">读取机会池…</td></tr>}
       </tbody></table></div>
-      <div className="table-footer"><span>覆盖 {items.length} / {items.length} · 仅合成白名单</span><span>“突破观察”与“退出观察”不是交易指令</span></div>
+      <div className="table-footer"><span>当前显示 {items.length} 只 · 仅合成白名单</span><span>“突破观察”与“退出观察”不是交易指令</span></div>
     </section>
     <div className="footnote-card"><ShieldCheck size={15} /><span>首版仅展示 30 个合成样本（港、美各 15 个）；流动性过滤未启用（阈值未配置），没有用户提供的证券名单前不添加真实标的。</span><span className="footnote-label">演示证券池</span></div>
   </div>;
 }
 
-function InstrumentPage({ instrument, redUp, theme, onWatch, allInstruments, onSelect, onBack }: { instrument: Instrument; redUp: boolean; theme: 'dark' | 'light'; onWatch: () => void; allInstruments: Instrument[]; onSelect: (id: string) => void; onBack: () => void }) {
+function InstrumentPage({ instrument, marketLatestDate, redUp, theme, onWatch, allInstruments, onSelect, onBack }: { instrument: Instrument; marketLatestDate?: string | null; redUp: boolean; theme: 'dark' | 'light'; onWatch: () => Promise<void> | void; allInstruments: Instrument[]; onSelect: (id: string) => void; onBack: () => void }) {
   const [chart, setChart] = useState<ChartData | null>(null);
   const [loading, setLoading] = useState(true);
   const [visibleMAs, setVisibleMAs] = useState<number[]>([21, 55]);
-  const [asOf, setAsOf] = useState('');
+  const [asOfState, setAsOfState] = useState({ id: instrument.instrument_id, date: '' });
+  const asOf = asOfState.id === instrument.instrument_id ? asOfState.date : '';
+  const setAsOf = (date: string) => setAsOfState({ id: instrument.instrument_id, date });
+  const [isWatched, setIsWatched] = useState(false);
   const [chartError, setChartError] = useState('');
   useEffect(() => {
     setLoading(true);
     setChartError('');
     api.chart(instrument.instrument_id, asOf || undefined).then(setChart).catch((reason: Error) => { setChartError(reason.message); setChart(null); }).finally(() => setLoading(false));
   }, [instrument.instrument_id, asOf]);
+  useEffect(() => {
+    api.watchlist(instrument.market)
+      .then((res) => setIsWatched(res.items.some((item) => item.instrument_id === instrument.instrument_id)))
+      .catch(() => setIsWatched(false));
+  }, [instrument.instrument_id, instrument.market]);
+  const handleWatch = async () => {
+    await onWatch();
+    setIsWatched(true);
+  };
   const latest = chart?.bars.at(-1);
+  const prior20Bars = chart && chart.bars.length >= 21 ? chart.bars.slice(-21, -1) : [];
+  const high20Value = prior20Bars.length === 20 ? Math.max(...prior20Bars.map((bar) => bar.high)) : null;
   const recentSignals = chart?.signals.slice(-5).reverse() || [];
   const toggleMA = (window: number) => setVisibleMAs((items) => items.includes(window) ? items.filter((item) => item !== window) : [...items, window]);
 
   return <div className="page-stack">
     <section className="instrument-heading"><div className="instrument-heading__left"><button className="back-link" onClick={onBack}><ArrowLeft size={15} />返回机会池</button><div className="instrument-title-row"><span className="market-square">{instrument.market}</span><div><div className="eyebrow eyebrow--small">{instrument.exchange} / {instrument.currency}</div><h1>{instrument.display_symbol}<small>{instrument.name}</small></h1></div></div><div className="instrument-tags"><span className="demo-pill">DEMO</span><span>合成证券</span><span>未复权价格</span><span>日线</span></div></div>
-      <div className="instrument-heading__right"><label className="instrument-select"><span>快速切换</span><select aria-label="切换证券" value={instrument.instrument_id} onChange={(event) => onSelect(event.target.value)}>{allInstruments.filter((item) => item.market === instrument.market).map((item) => <option value={item.instrument_id} key={item.instrument_id}>{item.display_symbol} · {item.name}</option>)}</select><ChevronDown size={14} /></label><button className="primary-outline" onClick={onWatch}><Star size={15} />加入自选</button></div>
+      <div className="instrument-heading__right"><label className="instrument-select"><span>快速切换</span><select aria-label="切换证券" value={instrument.instrument_id} onChange={(event) => onSelect(event.target.value)}>{allInstruments.filter((item) => item.market === instrument.market).map((item) => <option value={item.instrument_id} key={item.instrument_id}>{item.display_symbol} · {item.name}</option>)}</select><ChevronDown size={14} /></label><button className="primary-outline" onClick={handleWatch}><Star size={15} fill={isWatched ? 'currentColor' : 'none'} className={isWatched ? 'star-filled' : undefined} />{isWatched ? '已在自选' : '加入自选'}</button></div>
     </section>
 
     <section className="instrument-stats">
       <div className="instrument-price"><small>最新收盘 <span>· {formatDate(latest?.trading_date)}</span></small><strong>{money(latest?.close, instrument.currency)}</strong><span className={`price-change ${signClass(latest ? (latest.close / (chart?.bars.at(-2)?.close || latest.close) - 1) * 100 : 0, redUp)}`}>{signedPercent(latest ? (latest.close / (chart?.bars.at(-2)?.close || latest.close) - 1) * 100 : null)} <small>较上个交易日</small></span></div>
-      <div className="instrument-stat"><small>20日最高区间</small><strong>{money(latest ? Math.max(...(chart?.bars.slice(-20).map((bar) => bar.high) || [0])) : null, instrument.currency)}</strong><span>当前图表口径</span></div>
+      <div className="instrument-stat"><small>20日最高区间</small><strong>{money(high20Value, instrument.currency)}</strong><span>当前图表口径</span></div>
       <div className="instrument-stat"><small>20日平均成交额</small><strong>{compactMoney(latest?.average_turnover20, instrument.currency)}</strong><span>收盘价 × 成交量估算</span></div>
       <div className="instrument-stat"><small>规则版本</small><strong className="stat-rule">trend-breakout-v1</strong><span>只读 · 可解释</span></div>
     </section>
 
     <section className="panel instrument-chart-panel">
-      <div className="panel-heading instrument-chart-heading"><div><div className="section-kicker">价格走势 / 日线</div><h2>日线结构 <small>{chart?.history_count || '—'} 根有效K线</small></h2></div><div className="chart-controls"><label className="date-control"><CalendarDays size={14} /><input aria-label="回放截止日期" type="date" value={asOf} max={chart?.as_of_date} onChange={(event) => setAsOf(event.target.value)} /></label><button className="icon-button" title="清除回放截止日" aria-label="清除回放截止日" disabled={!asOf} onClick={() => setAsOf('')}><X size={15} /></button></div></div>
+      <div className="panel-heading instrument-chart-heading"><div><div className="section-kicker">价格走势 / 日线</div><h2>日线结构 <small>{chart?.history_count || '—'} 根有效K线</small></h2></div><div className="chart-controls"><label className="date-control"><CalendarDays size={14} /><input aria-label="回放截止日期" type="date" value={asOf} max={marketLatestDate || undefined} onChange={(event) => setAsOf(event.target.value)} /></label><button className="icon-button" title="清除回放截止日" aria-label="清除回放截止日" disabled={!asOf} onClick={() => setAsOf('')}><X size={15} /></button></div></div>
       <div className="ma-switches"><span>均线</span>{maLabels.map((window) => <button key={window} className={visibleMAs.includes(window) ? 'active' : ''} onClick={() => toggleMA(window)}><i style={{ backgroundColor: visibleMAs.includes(window) ? ({ 5: '#60d7c4', 13: '#82b8ff', 21: '#dbb678', 34: '#c897ff', 55: '#f28a8a' } as Record<number, string>)[window] : undefined }} />MA{window}</button>)}<span className="chart-control-spacer" /><span className="chart-meta">数据截止 {formatDate(chart?.as_of_date)} · 报价时间按市场交易日解释</span></div>
       {loading ? <div className="chart-placeholder"><div className="loading-orbit" /><span>正在计算指标…</span></div> : chartError ? <EmptyState icon={CircleHelp} title="图表暂不可用" detail={chartError} /> : chart && <PriceChart data={chart} visibleMAs={visibleMAs} redUp={redUp} theme={theme} />}
       <div className="chart-bottom-note"><span><i className="legend-volume" />成交量</span><span>图表与规则计算口径一致；回放截止日后的数据不会进入视图。</span><span>TradingView Lightweight Charts</span></div>
@@ -402,7 +444,7 @@ function InstrumentPage({ instrument, redUp, theme, onWatch, allInstruments, onS
     <section className="instrument-detail-grid">
       <div className="panel rules-panel"><div className="panel-heading"><div><div className="section-kicker">规则说明</div><h2>信号如何产生</h2></div><span className="rule-version-pill">V1</span></div><div className="rule-definition"><div className="rule-number">01</div><div><strong>突破观察</strong><p>当日收盘价 <b>大于</b> 前 20 根有效日线最高价，且 MA21 大于 MA55。</p></div></div><div className="rule-definition"><div className="rule-number">02</div><div><strong>退出观察</strong><p>持有模拟仓位时，收盘价小于前 10 根有效日线最低价，或 MA21 小于 MA55。</p></div></div><div className="rule-warning"><CircleHelp size={14} /><span>信号在收盘后才可知。简化模拟最早使用下一交易日开盘价，不构成买卖建议。</span></div></div>
       <div className="panel signal-history-panel"><div className="panel-heading"><div><div className="section-kicker">信号历史</div><h2>近期规则记录</h2></div><span className="mini-count">{recentSignals.length.toString().padStart(2, '0')} <small>条</small></span></div>
-        {recentSignals.length ? <div className="history-list">{recentSignals.map((signal) => <div className="history-row" key={`${signal.decision_date}-${signal.signal_type}`}><span className="history-date">{formatDate(signal.decision_date)}</span><SignalTag value={signal.signal_type} /><span className="history-reason">{signal.reason}</span><span className="history-status">{signal.simulated_status === 'pending' ? '待模拟执行' : signal.simulated_status}</span></div>)}</div> : <EmptyState icon={Activity} title="尚无规则事件" detail="预热完成后，满足条件的信号会出现在这里。" />}
+        {recentSignals.length ? <div className="history-list">{recentSignals.map((signal) => <div className="history-row" key={`${signal.decision_date}-${signal.signal_type}`}><span className="history-date">{formatDate(signal.decision_date)}</span><SignalTag value={signal.signal_type} /><span className="history-reason">{signal.reason}</span><span className="history-status">{signal.simulated_status === 'pending' ? '已记录（收盘确认）' : signal.simulated_status}</span></div>)}</div> : <EmptyState icon={Activity} title="尚无规则事件" detail="预热完成后，满足条件的信号会出现在这里。" />}
       </div>
     </section>
   </div>;
@@ -443,16 +485,21 @@ function WatchlistPage({ market, setMarket, redUp, instruments, onOpenInstrument
   </div>;
 }
 
-function ReplayPage({ market, instruments, onOpenInstrument }: { market: Market; instruments: Instrument[]; onOpenInstrument: (id: string) => void }) {
+function ReplayPage({ market, markets, redUp, instruments, onOpenInstrument }: { market: Market; markets: MarketStatus[]; redUp: boolean; instruments: Instrument[]; onOpenInstrument: (id: string) => void }) {
   const defaultInstrument = instruments.find((item) => item.market === market)?.instrument_id || `DEMO-${market}-001`;
+  const marketLatestDate = markets.find((item) => item.market === market)?.latest_data_date;
   const [instrumentId, setInstrumentId] = useState(defaultInstrument);
-  const [startDate, setStartDate] = useState(() => { const d = new Date(); d.setFullYear(d.getFullYear() - 1); return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`; });
+  const [startDate, setStartDate] = useState(() => oneYearBefore(marketLatestDate));
   const [feeBps, setFeeBps] = useState(5);
   const [slippageBps, setSlippageBps] = useState(5);
   const [result, setResult] = useState<SimulationResult | null>(null);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  useEffect(() => { setInstrumentId(instruments.find((item) => item.market === market)?.instrument_id || `DEMO-${market}-001`); setResult(null); }, [market, instruments]);
+  useEffect(() => {
+    setInstrumentId(instruments.find((item) => item.market === market)?.instrument_id || `DEMO-${market}-001`);
+    setStartDate(oneYearBefore(marketLatestDate));
+    setResult(null);
+  }, [market, instruments, marketLatestDate]);
   const options = instruments.filter((item) => item.market === market);
   const run = async (event: React.FormEvent) => {
     event.preventDefault();
@@ -466,9 +513,9 @@ function ReplayPage({ market, instruments, onOpenInstrument }: { market: Market;
     <section className="page-heading"><div><div className="eyebrow"><span className="eyebrow-line" />历史回放 / 05</div><h1>历史回放<span className="heading-period">.</span></h1><p>逐日重建当时可知信号，以独立标的模拟，不合并成投资组合。</p></div><div className="heading-side"><span className="replay-badge"><FileClock size={15} /> 无未来数据泄漏</span></div></section>
     <section className="panel replay-form-panel"><div className="panel-heading"><div><div className="section-kicker">回放参数</div><h2>设置回放区间</h2></div><span className="demo-pill">合成数据</span></div><form className="replay-form" onSubmit={run}><label><span>市场 / 标的</span><select aria-label="回放标的" value={instrumentId} onChange={(event) => setInstrumentId(event.target.value)}>{options.map((item) => <option key={item.instrument_id} value={item.instrument_id}>{item.display_symbol} · {item.name}</option>)}</select></label><label><span>开始日期</span><input aria-label="回放开始日期" type="date" value={startDate} onChange={(event) => setStartDate(event.target.value)} required /></label><label><span>每边费用（基点）</span><input aria-label="费用基点" type="number" min="0" max="500" step="1" value={feeBps} onChange={(event) => setFeeBps(Number(event.target.value))} /></label><label><span>每边滑点（基点）</span><input aria-label="滑点基点" type="number" min="0" max="500" step="1" value={slippageBps} onChange={(event) => setSlippageBps(Number(event.target.value))} /></label><button className="primary-button" type="submit" disabled={busy}><Activity size={15} />{busy ? '逐日计算中…' : '运行单标的回放'}</button></form>{error && <div className="inline-error">{error}</div>}<div className="form-assumption"><CircleHelp size={14} /><span>费用与滑点是可调假设值，不代表券商真实收费；模拟成交使用下一交易日开盘价。</span></div></section>
     {result ? <>
-      <section className="replay-summary"><div className="replay-summary__title"><div><span className="eyebrow eyebrow--small">回放结果 / {result.instrument.display_symbol}</span><h2>{result.instrument.name}<small>{formatDate(result.start_date)} — {formatDate(result.end_date)} · {result.currency}</small></h2></div><button className="text-action" onClick={() => onOpenInstrument(result.instrument.instrument_id)}>个股分析 <ArrowRight size={14} /></button></div><div className="result-metrics"><div><small>模拟区间收益</small><strong className={signClass(result.total_return_pct, true)}>{signedPercent(result.total_return_pct)}</strong><span>单标的全仓假设</span></div><div><small>最大回撤</small><strong className="tone-down">{result.max_drawdown_pct.toFixed(2)}%</strong><span>逐日收盘估值</span></div><div><small>已平仓交易</small><strong>{result.closed_trade_count.toString().padStart(2, '0')}</strong><span>{result.open_or_pending_count} 笔持仓 / 待执行</span></div><div><small>胜率</small><strong>{result.win_rate_pct == null ? '—' : `${result.win_rate_pct.toFixed(1)}%`}</strong><span>仅基于已平仓交易</span></div></div></section>
+      <section className="replay-summary"><div className="replay-summary__title"><div><span className="eyebrow eyebrow--small">回放结果 / {result.instrument.display_symbol}</span><h2>{result.instrument.name}<small>{formatDate(result.start_date)} — {formatDate(result.end_date)} · {result.currency}</small></h2></div><button className="text-action" onClick={() => onOpenInstrument(result.instrument.instrument_id)}>个股分析 <ArrowRight size={14} /></button></div><div className="result-metrics"><div><small>模拟区间收益</small><strong className={signClass(result.total_return_pct, redUp)}>{signedPercent(result.total_return_pct)}</strong><span>单标的全仓假设</span></div><div><small>最大回撤</small><strong className="tone-down">{result.max_drawdown_pct.toFixed(2)}%</strong><span>逐日收盘估值</span></div><div><small>已平仓交易</small><strong>{result.closed_trade_count.toString().padStart(2, '0')}</strong><span>{result.open_or_pending_count} 笔持仓 / 待执行</span></div><div><small>胜率</small><strong>{result.win_rate_pct == null ? '—' : `${result.win_rate_pct.toFixed(1)}%`}</strong><span>仅基于已平仓交易</span></div></div></section>
       <section className="panel replay-chart-panel"><div className="panel-heading"><div><div className="section-kicker">资金曲线 / 单一标的</div><h2>模拟资金变化 <small>初始单位资金 = 1.000</small></h2></div><span className="chart-meta">最大回撤：{result.drawdown_basis}</span></div><EquitySparkline points={result.equity_curve} /></section>
-      <section className="panel replay-trades-panel"><div className="panel-heading"><div><div className="section-kicker">成交记录</div><h2>信号与模拟成交</h2></div><span className="mini-count">{result.trades.length.toString().padStart(2, '0')} <small>笔</small></span></div>{result.trades.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>入场信号日</th><th>模拟入场</th><th>入场价</th><th>退出信号日</th><th>模拟退出</th><th>净收益</th><th>状态</th></tr></thead><tbody>{result.trades.map((trade, index) => <tr key={`${trade.entry_signal_date}-${index}`}><td>{formatDate(trade.entry_signal_date)}</td><td>{formatDate(trade.entry_date)}</td><td className="number-cell">{money(trade.entry_price, result.currency)}</td><td>{formatDate(trade.exit_signal_date)}</td><td>{formatDate(trade.exit_date)}</td><td className={`number-cell ${signClass(trade.return_pct, true)}`}>{trade.return_pct == null ? '—' : signedPercent(trade.return_pct)}</td><td><span className={`trade-status trade-status--${trade.status}`}>{trade.status === 'closed' ? '已平仓' : trade.status === 'open' ? '持仓中' : trade.status === 'pending' ? '待入场' : trade.status === 'pending_exit' ? '待退出' : trade.skip_reason || '已跳过'}</span></td></tr>)}</tbody></table></div> : <EmptyState icon={Activity} title="该区间没有模拟交易" detail="策略在当前日期区间内没有触发有效信号。" />}</section>
+      <section className="panel replay-trades-panel"><div className="panel-heading"><div><div className="section-kicker">成交记录</div><h2>信号与模拟成交</h2></div><span className="mini-count">{result.trades.length.toString().padStart(2, '0')} <small>笔</small></span></div>{result.trades.length ? <div className="table-wrap"><table className="data-table"><thead><tr><th>入场信号日</th><th>模拟入场</th><th>入场价</th><th>退出信号日</th><th>模拟退出</th><th>净收益</th><th>状态</th></tr></thead><tbody>{result.trades.map((trade, index) => <tr key={`${trade.entry_signal_date}-${index}`}><td>{formatDate(trade.entry_signal_date)}</td><td>{formatDate(trade.entry_date)}</td><td className="number-cell">{money(trade.entry_price, result.currency)}</td><td>{formatDate(trade.exit_signal_date)}</td><td>{formatDate(trade.exit_date)}</td><td className={`number-cell ${signClass(trade.return_pct, redUp)}`}>{trade.return_pct == null ? '—' : signedPercent(trade.return_pct)}</td><td><span className={`trade-status trade-status--${trade.status}`}>{trade.status === 'closed' ? '已平仓' : trade.status === 'open' ? '持仓中' : trade.status === 'pending' ? '待入场' : trade.status === 'pending_exit' ? '待退出' : trade.skip_reason || '已跳过'}</span></td></tr>)}</tbody></table></div> : <EmptyState icon={Activity} title="该区间没有模拟交易" detail="策略在当前日期区间内没有触发有效信号。" />}</section>
       <section className="assumptions-grid">{result.assumptions.map((assumption, index) => <div className="assumption-card" key={assumption}><span>{String(index + 1).padStart(2, '0')}</span><p>{assumption}</p></div>)}</section>
     </> : <section className="panel replay-intro-panel"><div className="replay-empty-art"><div className="replay-empty-line replay-empty-line--one" /><div className="replay-empty-line replay-empty-line--two" /><div className="replay-empty-line replay-empty-line--three" /><span><Activity size={18} /></span></div><div><div className="section-kicker">确定性规则 / 可审计</div><h2>从历史某一天开始回放</h2><p>规则只使用回放日之前可见的数据。未来K线、排名和信号不会泄漏到过去。</p><div className="replay-steps"><span><i>01</i>确定标的与起始日</span><span><i>02</i>按次日开盘模拟成交</span><span><i>03</i>查看交易与回撤假设</span></div></div></section>}
   </div>;

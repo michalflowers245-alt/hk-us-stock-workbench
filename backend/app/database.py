@@ -1,7 +1,9 @@
 from __future__ import annotations
 
+import contextlib
 import sqlite3
 from pathlib import Path
+from typing import Iterator
 
 from .config import DATABASE_PATH
 
@@ -186,18 +188,23 @@ CREATE INDEX IF NOT EXISTS idx_realtime_snapshots_minute ON realtime_snapshots(s
 """
 
 
-def connect(path: Path | str | None = None) -> sqlite3.Connection:
+@contextlib.contextmanager
+def connect(path: Path | str | None = None) -> Iterator[sqlite3.Connection]:
     database = Path(path or DATABASE_PATH)
     database.parent.mkdir(parents=True, exist_ok=True)
-    connection = sqlite3.connect(database, timeout=8, check_same_thread=False)
-    connection.row_factory = sqlite3.Row
-    connection.execute("PRAGMA journal_mode=WAL")
-    connection.execute("PRAGMA foreign_keys=ON")
-    return connection
+    conn = sqlite3.connect(database, timeout=8, check_same_thread=False)
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA foreign_keys=ON")
+    try:
+        with conn:
+            yield conn
+    finally:
+        conn.close()
 
 
 def initialize(path: Path | str | None = None) -> None:
     with connect(path) as connection:
+        connection.execute("PRAGMA journal_mode=WAL")
         connection.executescript(SCHEMA)
         snapshot_columns = {row["name"] for row in connection.execute("PRAGMA table_info(snapshots)").fetchall()}
         if "input_fingerprint" not in snapshot_columns:

@@ -62,9 +62,22 @@ def evaluate(
         if pending is not None and index == pending["execute_index"]:
             open_price = row.get("open")
             if pd.isna(open_price) or open_price is None:
-                pending["trade"].status = "skipped"
-                pending["trade"].skip_reason = "下一交易日无有效开盘价"
-                trades.append(pending["trade"])
+                if pending["type"] == "entry":
+                    pending["trade"].status = "skipped"
+                    pending["trade"].skip_reason = "下一交易日无有效开盘价"
+                    trades.append(pending["trade"])
+                    active_trade = None
+                else:
+                    skipped_exit = Trade(
+                        entry_signal_date=pending["trade"].entry_signal_date,
+                        entry_date=pending["trade"].entry_date,
+                        entry_price=pending["trade"].entry_price,
+                        exit_signal_date=pending["trade"].exit_signal_date,
+                        status="skipped",
+                        skip_reason="下一交易日无有效开盘价",
+                    )
+                    trades.append(skipped_exit)
+                    pending["trade"].exit_signal_date = None
             elif pending["type"] == "entry":
                 pending["trade"].entry_date = day
                 pending["trade"].entry_price = float(open_price)
@@ -121,14 +134,14 @@ def evaluate(
     if pending is not None and pending["type"] == "entry":
         pending["trade"].status = "pending"
         trades.append(pending["trade"])
-    elif holding and active_trade is not None:
-        active_trade.status = "open"
-        if active_trade not in trades:
-            trades.append(active_trade)
     elif pending is not None and pending["type"] == "exit":
         pending["trade"].status = "pending_exit"
         if pending["trade"] not in trades:
             trades.append(pending["trade"])
+    elif holding and active_trade is not None:
+        active_trade.status = "open"
+        if active_trade not in trades:
+            trades.append(active_trade)
 
     return frame, signals, trades
 

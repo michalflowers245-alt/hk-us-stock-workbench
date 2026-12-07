@@ -69,3 +69,30 @@ def test_future_bars_do_not_change_prior_signal_history():
     prefix = [signal for signal in prefix_signals if signal.decision_date <= complete.iloc[cutoff]["trading_date"]]
     full = [signal for signal in full_signals if signal.decision_date <= complete.iloc[cutoff]["trading_date"]]
     assert [(signal.decision_date, signal.signal_type) for signal in prefix] == [(signal.decision_date, signal.signal_type) for signal in full]
+
+
+def test_final_day_exit_produces_pending_exit():
+    values = [50.0] * 75 + [60.0, 61.0, 62.0, 30.0]
+    frame = bars_with_close(values)
+    prepared, signals, trades = evaluate(frame)
+    final_day = str(prepared.iloc[-1]["trading_date"])
+    assert any(signal.decision_date == final_day and signal.signal_type == "退出观察" for signal in signals)
+    assert len(trades) == 1
+    assert trades[0].status == "pending_exit"
+    assert trades[0].exit_signal_date == final_day
+    assert trades[0].exit_date is None
+
+
+def test_skipped_exit_open_does_not_alias_or_corrupt_holding_trade():
+    values = [50.0] * 75 + [60.0, 61.0, 30.0, 31.0, 29.0, 28.0]
+    frame = bars_with_close(values)
+    frame.loc[78, "open"] = float("nan")
+    _, _, trades = evaluate(frame)
+    assert len({id(trade) for trade in trades}) == len(trades)
+    skipped = [trade for trade in trades if trade.status == "skipped"]
+    closed = [trade for trade in trades if trade.status == "closed"]
+    assert len(skipped) == 1
+    assert skipped[0].skip_reason == "下一交易日无有效开盘价"
+    assert len(closed) == 1
+    assert closed[0].entry_date == str(frame.iloc[76]["trading_date"])
+    assert closed[0].exit_date == str(frame.iloc[79]["trading_date"])

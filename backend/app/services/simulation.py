@@ -7,7 +7,7 @@ import uuid
 
 import pandas as pd
 
-from ..config import RULE_CONFIG, RULE_VERSION
+from ..config import DATA_REVISION, RULE_CONFIG, RULE_VERSION
 from .market import _load_bars, connect, utc_now
 from .strategy import evaluate
 
@@ -85,7 +85,7 @@ def run_simulation(
         "start_date": start_date.isoformat(),
         "end_date": min(end_date.isoformat(), str(frame.iloc[-1]["trading_date"])),
         "rule_version": RULE_VERSION,
-        "data_revision": "demo-fixed-v1",
+        "data_revision": DATA_REVISION,
         "data_mode": "DEMO",
         "fee_bps": fee_bps,
         "slippage_bps": slippage_bps,
