@@ -1,6 +1,8 @@
 import { defineConfig } from '@playwright/test';
 
 const python = process.platform === 'win32' ? '.venv/Scripts/python.exe' : '.venv/bin/python';
+const apiPort = Number(process.env.HKUS_E2E_API_PORT ?? '18740');
+process.env.HKUS_E2E_API_PORT = String(apiPort);
 const launchOptions = process.platform === 'darwin'
   ? { executablePath: '/Applications/Google Chrome.app/Contents/MacOS/Google Chrome' }
   : {};
@@ -21,17 +23,18 @@ export default defineConfig({
   },
   webServer: [
     {
-      command: `${python} -m uvicorn app.main:app --app-dir backend --host 127.0.0.1 --port 8740`,
-      url: 'http://127.0.0.1:8740/api/health',
-      reuseExistingServer: !process.env.CI,
+      command: `${python} ops/e2e_server.py`,
+      url: `http://127.0.0.1:${apiPort}/api/health`,
+      reuseExistingServer: false,
       timeout: 120_000,
-      env: { HKUS_HOST: '127.0.0.1', HKUS_PORT: '8740', HKUS_DATA_MODE: 'DEMO' },
+      env: { HKUS_E2E_API_PORT: String(apiPort) },
     },
     {
       command: 'npm run dev -- --host 127.0.0.1 --port 5173 --strictPort',
       url: 'http://127.0.0.1:5173',
-      reuseExistingServer: !process.env.CI,
+      reuseExistingServer: false,
       timeout: 60_000,
+      env: { HKUS_E2E_API_PORT: String(apiPort) },
     },
   ],
 });

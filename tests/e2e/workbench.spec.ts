@@ -1,12 +1,14 @@
 import { expect, test } from '@playwright/test';
 
+const apiBase = `http://127.0.0.1:${process.env.HKUS_E2E_API_PORT ?? '18740'}`;
+
 test.afterEach(async ({ request }) => {
-  await request.delete('http://127.0.0.1:8740/api/watchlist/DEMO-HK-001');
+  await request.delete(`${apiBase}/api/watchlist/SYN-HK-001`);
 });
 
 test('概览、机会池、个股、自选与回放主流程可操作', async ({ page }) => {
   await page.setViewportSize({ width: 1440, height: 1000 });
-  await page.request.delete('http://127.0.0.1:8740/api/watchlist/DEMO-HK-001');
+  await page.request.delete(`${apiBase}/api/watchlist/SYN-HK-001`);
   await page.goto('/');
   await expect(page.getByRole('heading', { name: /市场全景/ })).toBeVisible();
   await expect(page.getByText('研究数据：合成演示')).toBeVisible();
@@ -50,7 +52,18 @@ test('概览、机会池、个股、自选与回放主流程可操作', async ({
 test('市场筛选和排序可用，窄屏没有页面级横向溢出', async ({ page }) => {
   await page.setViewportSize({ width: 390, height: 844 });
   await page.goto('/');
+  for (const width of [320, 390, 640, 844, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const overviewOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(overviewOverflow, `总览页面在 ${width}px 不应横向溢出`).toBe(false);
+  }
   await page.locator('.nav-item').filter({ hasText: '机会池' }).click();
+  for (const width of [320, 390, 640, 844, 1440]) {
+    await page.setViewportSize({ width, height: 844 });
+    const poolOverflow = await page.evaluate(() => document.documentElement.scrollWidth > window.innerWidth);
+    expect(poolOverflow, `机会池在 ${width}px 不应横向溢出`).toBe(false);
+  }
+  await page.setViewportSize({ width: 390, height: 844 });
   await page.getByRole('button', { name: /US 美股/ }).click();
   await expect(page.getByRole('button', { name: /US 美股/ })).toHaveClass(/selected/);
   await page.getByRole('combobox', { name: '排序方式' }).selectOption('change_pct');
