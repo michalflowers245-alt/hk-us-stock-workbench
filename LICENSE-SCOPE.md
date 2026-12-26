@@ -6,3 +6,7 @@
 - Other npm and Python dependencies retain their respective upstream licenses.
 - API keys, credentials, personal financial information, local databases, caches, and runtime logs are excluded from the source release.
 - Provider names and links in `docs/data-sources.md` are references only. They do not grant a right to use or redistribute their market data.
+
+## Tab icons
+
+The original browser tab artwork added for this interface (including its SVG and PNG variants) is covered by the MIT license. No rights to other brand assets are granted.
