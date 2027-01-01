@@ -1,5 +1,9 @@
 # 港美股日终研究工作台
 
+[打开在线演示](https://michalflowers245-alt.github.io/workbench/?project=hk-us-stock-workbench) · [全部工作台](https://michalflowers245-alt.github.io/workbench/) · [个人主页](https://michalflowers245-alt.github.io/)
+
+**模拟行情**　选择时间段，比较模拟标的的起点、终点与区间变化。这里没有实时行情或交易功能。 公开网页只演示这一环节，使用虚构材料。完整工作台的运行方法见下文。
+
 本机单用户、只读研究。包含港股/美股 DEMO 日终研究，以及一个独立的富途实时行情接入页：恒生指数、恒生科技、恒生中国企业指数、腾讯、阿里、小米、美团。真实报价与合成回放分开存储和标记。
 
 > 机会池、日K、信号和历史回放仍是 DEMO 合成数据，不代表真实行情或真实收益。实时行情页可通过富途 OAuth 单独连接官方报价 API，只申请 `quote:read`；不接入交易、不接受订单、不公开监听。尚未完成本人授权前，实时页不会显示真实报价。
